@@ -11,12 +11,21 @@ Una chica pixel-art que vive encima de tus ventanas y se viste a juego con tu fo
    (La primera vez descarga Electron, tarda un poco.)
 3. Te preguntará con qué IA funcionar:
 
-| Opción | Precio | Qué necesitas |
+| Servicio | Precio | Qué necesitas |
 |---|---|---|
-| **Gemini** (recomendada para empezar) | Gratis, con límites diarios | Una clave de https://aistudio.google.com → *Get API key*. No pide tarjeta. Ojo: en el plan gratis Google puede usar tus mensajes para mejorar sus productos. |
-| **Ollama** | Gratis e ilimitado, privado, sin internet | Instalar https://ollama.com y en una terminal: `ollama pull gemma3:4b`. Va bien con 8 GB de RAM o más. |
-| **Groq** | Gratis, con límites diarios | Una clave de https://console.groq.com. No pide tarjeta. |
-| **Claude de verdad** | De pago, por uso (céntimos por pregunta corta) | Una clave de https://console.anthropic.com |
+| **Gemini** | Gratis, con límites | Clave de https://aistudio.google.com (sin tarjeta; en el plan gratis Google puede usar tus mensajes) |
+| **Groq** | Gratis, con límites | Clave de https://console.groq.com |
+| **OpenRouter** | Gratis (modelos «:free») | Clave de https://openrouter.ai/keys |
+| **Cerebras** | Gratis, con límites | Clave de https://cloud.cerebras.ai |
+| **Mistral** | Gratis, con límites | Clave de https://console.mistral.ai (el plan gratis puede entrenar con tus mensajes) |
+| **Ollama** | Gratis e ilimitado, en tu PC | https://ollama.com + `ollama pull gemma3:4b` |
+| **LM Studio** | Gratis, en tu PC | https://lmstudio.ai, carga un modelo y activa el servidor local |
+| **Claude** | De pago | Clave de https://console.anthropic.com |
+| **ChatGPT** | De pago | Clave de https://platform.openai.com |
+| **DeepSeek** | De pago (muy barato) | Clave de https://platform.deepseek.com |
+| **Otro** | — | Cualquier servicio compatible con OpenAI: `/personalizado URL MODELO [CLAVE]` |
+
+Con clic derecho → *Modelo* puedes elegir entre los modelos que ofrece cada servicio.
 
 Las claves se guardan cifradas en tu equipo. Puedes cambiar de proveedor cuando quieras con clic derecho → *Proveedor de IA*; la conversación se mantiene.
 
@@ -32,9 +41,13 @@ Las claves se guardan cifradas en tu equipo. Puedes cambiar de proveedor cuando 
 | Mover el ratón de lado a lado sobre su cabeza | Caricias ❤ |
 | Clic derecho | Menú: ver la conversación entera, borrarla, proveedor de IA, cambiar clave, iniciar con el ordenador, salir |
 | `Ctrl+Shift+Espacio` | Escribirle desde cualquier sitio |
-| `/borrar`, `/proveedor`, `/key`, `/ayuda` | Comandos en la barra |
+| `/borrar`, `/proveedor`, `/key`, `/personalizado`, `/cumple DD-MM`, `/fiesta nombre`, `/ayuda` | Comandos en la barra |
 
 Cuando no le haces caso tiene su vida: se sienta balanceando los pies, se toma un té, se come un onigiri, lee un libro, juega a la consola, baila, hace pompas de chicle, estornuda, da vueltas, tararea, se estira, te sigue con la mirada, se aburre y da golpecitos con el pie… y si pasan un par de minutos se queda dormida (de noche, con gorro). Mientras piensa una respuesta, a veces se pone la mano en la barbilla y a veces saca un portátil y teclea. Si su respuesta es graciosa, se ríe.
+
+## Fiestas
+
+Se disfraza sola según la fecha: bruja en Halloween (y vuela en escoba), Papá Noel en Navidad (con nieve y regalos), gorro de fiesta y las uvas en Nochevieja, corona en Reyes, corazones en San Valentín, antifaz en Carnaval, orejas de conejo en Pascua, corona de flores en mayo y gafas de sol en verano. Dile tu cumpleaños con `/cumple 25-12` y ese día se pone de fiesta y sopla una tarta. Para probar un disfraz: `/fiesta halloween` (y `/fiesta auto` para volver).
 
 ## Colores a juego con tu escritorio
 

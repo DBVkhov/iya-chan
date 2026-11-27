@@ -34,6 +34,18 @@ const PAL = {
   q: '#e0609f',
   T: '#cfd6dd', // vapor
   X: '#e0242f', // venita de enfado
+  V: '#d62828', // gorro de Papá Noel
+  F: '#5fbf4a', // hojas
+  f: '#2f7d32',
+  A: '#8a5a3c', // maceta / madera
+  a: '#5e3b26',
+  I: '#7a7f8c', // gato gris
+  i: '#4c505b',
+  k: '#241a2e', // sombrero de bruja
+  J: '#6a35a0', // morado
+  j: '#3e1d61',
+  n: '#f28c28', // calabaza / llama
+  m: '#7d3fc2', // uvas
 };
 
 const BW = 64, BH = 78;       // tamaño del buffer
@@ -116,10 +128,18 @@ function legs(buf, p) {
     // sentada: piernas cortitas hacia delante, balanceando los pies
     const s = p.legSwing || 0;
     const a = Math.round(Math.sin(s)), b = Math.round(Math.sin(s + Math.PI));
+    // cojín (zabuton) en el suelo
+    if (!p.noCushion) R(6, 43, 29, 5, 'K'); if (!p.noCushion) { R(7, 44, 27, 3, 'O'); R(7, 46, 27, 1, 'o'); R(8, 44, 25, 1, 'L'); P(6, 43, null); P(34, 43, null); P(6, 47, null); P(34, 47, null); }
     R(15, 41, 3, 3 + a, 'D'); R(17, 41, 1, 3 + a, 'd');
     R(23, 41, 3, 3 + b, 'D'); R(23, 41, 1, 3 + b, 'd');
     R(14, 44 + a, 4, 2, 'o'); R(14, 44 + a, 4, 1, 'O');
     R(23, 44 + b, 4, 2, 'o'); R(23, 44 + b, 4, 1, 'O');
+    return;
+  }
+  if (p.legs === 'spread') {
+    // piernas abiertas (saltos de tijera)
+    for (let i = 0; i < 13; i++) { const o = Math.round(i / 4); R(16 - o, top + i, 3, 1, 'D'); R(22 + o, top + i, 3, 1, 'D'); }
+    R(12, 53, 4, 3, 'o'); R(12, 53, 4, 1, 'O'); R(25, 53, 4, 3, 'o'); R(25, 53, 4, 1, 'O');
     return;
   }
   let lL = 13, lR = 13, sh = 0;
@@ -136,7 +156,10 @@ function legs(buf, p) {
 }
 
 function skirt(buf, p) {
-  const { R, P } = mk(buf, p.bx, p.by);
+  const { R: R0, P: P0 } = mk(buf, p.bx, p.by);
+  const sw = p.costume === 'witch' ? { B: 'k', b: 'j' } : null;
+  const R = sw ? (x, y, w, h, c) => R0(x, y, w, h, sw[c] || c) : R0;
+  const P = sw ? (x, y, c) => P0(x, y, sw[c] || c) : P0;
   for (let y = 33; y <= 40; y++) {
     const hw = Math.round(7 + (y - 33) * 0.5 + (p.legs === 'dangle' ? (y - 33) * 0.15 : 0));
     R(20 - hw, y, hw * 2 + 1, 1, 'B');
@@ -146,7 +169,11 @@ function skirt(buf, p) {
 }
 
 function torso(buf, p) {
-  const { R, P } = mk(buf, p.bx, p.by);
+  const { R: R0, P: P0 } = mk(buf, p.bx, p.by);
+  // disfraz de bruja: la sudadera se vuelve un vestido morado
+  const sw = p.costume === 'witch' ? { C: 'J', c: 'j' } : null;
+  const R = sw ? (x, y, w, h, c) => R0(x, y, w, h, sw[c] || c) : R0;
+  const P = sw ? (x, y, c) => P0(x, y, sw[c] || c) : P0;
   for (let y = 22; y <= 33; y++) {
     const hw = y < 25 ? 5 + (y - 22) : 7;
     R(20 - hw, y, hw * 2 + 1, 1, 'C');
@@ -165,7 +192,8 @@ function torso(buf, p) {
 
 function arm(buf, p, side, kind) {
   // side: -1 izquierda (del espectador), 1 derecha
-  const { R, Ln, P } = mk(buf, p.bx, p.by);
+  const { R, Ln: Ln0, P } = mk(buf, p.bx, p.by);
+  const Ln = p.costume === 'witch' ? (x0, y0, x1, y1, c, t) => Ln0(x0, y0, x1, y1, c === 'C' ? 'J' : c, t) : Ln0;
   const sx = side < 0 ? 12 : 28;       // hombro x
   const mir = (x) => side < 0 ? x : 40 - x;
   const sleeve = (x0, y0, x1, y1) => { Ln(x0, y0, x1, y1, 'K', 5); Ln(x0, y0, x1, y1, 'C', 3); };
@@ -243,8 +271,10 @@ function head(buf, p) {
 
   // ahoge (pelo rebelde)
   const a = p.ahoge || 0;
-  P(20, 2, 'H'); P(20, 1, 'H'); P(21 + Math.round(a * 0.3), 0, 'H');
-  P(22 + Math.round(a * 0.6), -1, 'H'); P(22 + Math.round(a), -2, 'H'); P(21 + Math.round(a), -3, 'H');
+  if (!['witch', 'party', 'crown', 'santa'].includes(p.hat) && !p.santa) P(20, 2, 'H'); if (!['witch', 'party', 'crown', 'santa'].includes(p.hat) && !p.santa) {
+    P(20, 1, 'H'); P(21 + Math.round(a * 0.3), 0, 'H');
+    P(22 + Math.round(a * 0.6), -1, 'H'); P(22 + Math.round(a), -2, 'H'); P(21 + Math.round(a), -3, 'H');
+  }
 
   // horquilla: chispa
   P(13, 6, 'Y'); P(13, 8, 'Y'); P(12, 7, 'Y'); P(14, 7, 'Y'); P(13, 7, 'W');
@@ -259,6 +289,54 @@ function head(buf, p) {
     for (let i = 0; i < 6; i++) { P(28 + i, -1 + i, 'O'); P(28 + i, i, 'O'); P(27 + i, i, 'o'); }
     R(11, 3, 19, 2, 'W'); R(11, 4, 19, 1, 'T');
     R(33, 5, 3, 3, 'W'); P(34, 7, 'T');
+  }
+
+  const hat = p.nightcap ? null : (p.hat || (p.santa ? 'santa' : null));
+  if (hat === 'witch') {
+    // sombrero de bruja con la punta doblada
+    for (let y = -10; y <= 1; y++) { const w = Math.round((y + 10) * 0.6); R(20 - w, y, w * 2 + 2, 1, 'k'); }
+    R(22, -11, 3, 1, 'k'); R(24, -12, 3, 1, 'k'); R(26, -13, 2, 1, 'k'); P(27, -12, 'k');
+    R(13, 0, 16, 2, 'J'); R(19, 0, 3, 2, 'Y'); P(20, 0, 'k');
+    R(5, 2, 32, 2, 'k'); R(6, 2, 30, 1, 'j');
+  } else if (hat === 'party') {
+    for (let y = -9; y <= 2; y++) { const w = Math.round((y + 9) * 0.45); for (let x = 21 - w; x <= 22 + w; x++) P(x, y, ((x + y) % 4 < 2) ? 'O' : 'Y'); }
+    R(20, -12, 3, 3, 'R'); P(21, -11, 'W');
+    R(15, 3, 13, 1, 'K');
+  } else if (hat === 'crown') {
+    R(13, 0, 15, 3, 'Y'); R(13, 2, 15, 1, 'n');
+    [13, 17, 20, 23, 27].forEach((x) => { P(x, -1, 'Y'); P(x, -2, 'Y'); });
+    P(20, -3, 'Y'); P(17, 1, 'R'); P(20, 1, 'U'); P(23, 1, 'R');
+  } else if (hat === 'bunny') {
+    [[13, -1], [26, 1]].forEach(([x, lean]) => {
+      for (let y = -12; y <= 3; y++) { const xx = x + Math.round((y + 12) * 0.08 * lean); R(xx, y, 3, 1, 'W'); if (y > -11 && y < 2) P(xx + 1, y, 'P'); }
+    });
+  } else if (hat === 'flowers') {
+    for (let x = 10; x <= 31; x++) P(x, 4, 'f');
+    [[11, 'R'], [15, 'Y'], [19, 'Q'], [23, 'R'], [27, 'Y'], [31, 'Q']].forEach(([x, c]) => { P(x, 3, c); P(x - 1, 4, c); P(x + 1, 4, c); P(x, 5, c); P(x, 4, 'W'); });
+  }
+  if (p.face === 'mask') {
+    R(11, 13, 19, 1, 'J'); R(11, 19, 19, 1, 'J'); R(11, 13, 2, 7, 'J'); R(28, 13, 2, 7, 'J'); R(18, 13, 4, 7, 'J');
+    P(12, 12, 'Y'); P(29, 12, 'Y'); R(30, 9, 1, 5, 'Q'); P(31, 8, 'Q'); P(31, 10, 'q');
+  }
+  if (p.sunglasses) { R(13, 6, 6, 3, 'K'); R(22, 6, 6, 3, 'K'); R(19, 7, 3, 1, 'K'); P(14, 7, 'g'); P(23, 7, 'g'); }
+
+  if (hat === 'santa') {
+    // gorro de Papá Noel (diciembre)
+    for (let y = -2; y <= 3; y++) {
+      const x0 = 12 + Math.max(0, (1 - y) * 2), x1 = 28 - Math.max(0, -y);
+      R(x0, y, x1 - x0, 1, 'V');
+    }
+    for (let i = 0; i < 5; i++) { P(27 + i, -1 + i, 'V'); P(28 + i, i, 'V'); }
+    R(11, 3, 19, 2, 'W'); R(11, 4, 19, 1, 'T');
+    R(32, 4, 3, 3, 'W'); P(33, 6, 'T');
+  }
+  if (hat === 'party' || hat === 'witch' || hat === 'crown' || hat === 'bunny') { /* la antena queda tapada */ }
+
+  if (p.headphones) {
+    // diadema y cascos
+    for (let x = 9; x <= 31; x++) { const y = 3 + Math.round(Math.pow((x - 20) / 11, 2) * 8); P(x, y, 'K'); P(x, y - 1, 'K'); }
+    R(6, 11, 4, 7, 'K'); R(7, 12, 2, 5, 'O'); P(7, 12, 'L');
+    R(31, 11, 4, 7, 'K'); R(32, 12, 2, 5, 'O'); P(32, 12, 'L');
   }
 }
 
@@ -353,6 +431,48 @@ function props(buf, p) {
       P(20, 27, 'Y'); P(19, 28, 'Y'); P(21, 28, 'Y'); P(20, 29, 'Y'); P(20, 28, 'W');
       R(13, 32, 15, 1, 'K');
       break;
+    case 'pillow': { // cojín en brazos
+      R(13, 27, 15, 6, 'K'); R(14, 28, 13, 4, 'O'); R(14, 31, 13, 1, 'o'); R(15, 28, 11, 1, 'L');
+      P(13, 27, null); P(27, 27, null); P(13, 32, null); P(27, 32, null);
+      break;
+    }
+    case 'broom':
+      R(-2, 41, 34, 2, 'a'); R(-2, 41, 34, 1, 'A');
+      for (let j = 0; j < 6; j++) R(32, 38 + j, 6 - Math.abs(j - 2.5) | 0, 1, j % 2 ? 'n' : 'Y');
+      R(31, 39, 1, 5, 'K');
+      break;
+    case 'gift': {
+      const open = p.giftOpen;
+      box(15, 26, 11, 7, 'R'); R(20, 27, 1, 5, 'Y');
+      if (!open) { box(14, 24, 13, 3, 'R'); R(20, 24, 1, 3, 'Y'); P(19, 23, 'Y'); P(21, 23, 'Y'); }
+      else { box(16, 18, 13, 3, 'R'); R(22, 18, 1, 3, 'Y'); }
+      break;
+    }
+    case 'cake':
+      box(14, 27, 13, 5, 'Q'); R(15, 28, 11, 1, 'W'); R(13, 32, 15, 1, 'W');
+      R(20, 23, 1, 4, 'W'); P(20, 24, 'U');
+      if (!p.candleOut) { P(20, 22, (p.t / 120 | 0) % 2 ? 'n' : 'Y'); P(20, 21, 'Y'); }
+      break;
+    case 'grapes':
+      [[19, 26], [21, 26], [18, 28], [20, 28], [22, 28], [19, 30], [21, 30]].slice(0, 7 - (p.bite || 0)).forEach(([x, y]) => { P(x, y, 'm'); P(x + 1, y, 'J'); P(x, y + 1, 'J'); P(x + 1, y + 1, 'j'); });
+      P(20, 25, 'f');
+      break;
+    case 'phone':
+      box(22, 25, 4, 6, 'G'); R(23, 26, 2, 3, 'U'); P(23, 26, 'W');
+      break;
+    case 'phoneUp': // selfie: móvil en alto, mirando hacia ella
+      box(33, 6, 4, 6, 'G'); R(34, 7, 2, 1, 'K'); P(35, 10, 'Y');
+      break;
+    case 'wand':
+      R(24, 22, 1, 7, 'a'); R(23, 18, 3, 1, 'K'); R(22, 19, 1, 3, 'K'); R(26, 19, 1, 3, 'K'); R(23, 22, 3, 1, 'K'); R(23, 19, 3, 3, 'U');
+      break;
+    case 'plane':
+      P(17, 28, 'K'); R(18, 27, 2, 3, 'W'); R(20, 28, 3, 1, 'W'); R(18, 26, 1, 5, 'K'); P(23, 28, 'K'); R(19, 27, 4, 1, 'K'); R(19, 29, 4, 1, 'K');
+      break;
+    case 'can': // regadera
+      box(26, 29, 7, 5, 'O'); R(27, 30, 5, 1, 'L'); R(33, 29, 1, 1, 'K'); P(34, 28, 'K'); P(35, 27, 'K'); P(36, 27, 'K');
+      R(25, 28, 1, 3, 'K'); P(26, 28, 'K');
+      break;
     case 'console':
       box(16, 27, 9, 5, 'O'); R(18, 28, 5, 3, 'U'); P(19, 29, 'u');
       P(17, 29, 'K'); P(23, 28, 'Y'); P(23, 30, 'W');
@@ -384,6 +504,16 @@ const GLYPHS = {
   spark: ['.Y.', 'YWY', '.Y.'],
   crumb: ['W'],
   drop: ['U', 'u'],
+  flash: ['..Y..', '.YWY.', 'YWWWY', '.YWY.', '..Y..'],
+  bat: ['K...K', 'KK.KK', 'KKKKK', '.K.K.'],
+  bat2: ['.....', 'K.K.K', 'KKKKK', '.K.K.'],
+  snow: ['W'],
+  snow2: ['.W.', 'WTW', '.W.'],
+  heartS: ['R.R', 'RRR', '.R.'],
+  petal: ['Q'],
+  confR: ['R'], confY: ['Y'], confU: ['U'], confF: ['F'], confQ: ['Q'],
+  pumpkin: ['.f..', 'nnnn', 'nKnK', 'nnnn', '.nn.'],
+  planeR: ['K....', 'WKK..', 'WWWKK', 'KKK..'],
   vein: ['.X.X.', 'XX.XX', '.....', 'XX.XX', '.X.X.'],
 };
 function glyph(buf, name, x, y) {
@@ -421,6 +551,35 @@ function drawCharacter(buf, pose) {
   outline(buf);
 }
 
-window.Sprite = { PixBuf, drawCharacter, BW, BH, OX, OY, PIVOT, glyph, bubbleFx, PAL };
+// gatito visitante (mirando a la izquierda), 2 fotogramas de patas
+const CAT = [
+  ['.K..K.......', 'KIKKIK......', 'KIYIYK....K.', 'KIIPIIKKKKIK', '.KIIIIIIIIIK', '..KIIIIIIIK.'],
+  ['.KK..KK..KK.', '..KK..KK.KK.'],
+  ['.K..K.......', 'KIKKIK......', 'KIKIKK....K.', 'KIIPIIKKKKIK', '.KIIIIIIIIIK', '..KIIIIIIIK.'], // ojos cerrados (contento)
+];
+function drawCat(buf, x, y, frame, happy, facingRight) {
+  const body = happy ? CAT[2] : CAT[0];
+  const legs = CAT[1][frame % 2];
+  const rows = [...body, legs];
+  rows.forEach((row, j) => [...row].forEach((ch, i) => {
+    if (ch === '.') return;
+    const xx = facingRight ? x + row.length - 1 - i : x + i;
+    buf.set(Math.round(xx), Math.round(y + j), PAL[ch]);
+  }));
+}
+// maceta con planta; stage 0 = brote, 1 = planta, 2 = con flor
+function drawPlant(buf, x, y, stage) {
+  const P = (dx, dy, c) => buf.set(x + dx, y + dy, PAL[c]);
+  for (let i = 0; i < 7; i++) { P(i, 6, 'K'); P(i, 11, 'K'); }
+  for (let j = 6; j <= 11; j++) { P(0, j, 'K'); P(6, j, 'K'); }
+  for (let j = 7; j <= 10; j++) for (let i = 1; i <= 5; i++) P(i, j, j === 7 ? 'a' : 'A');
+  const h = stage === 0 ? 2 : 5;
+  for (let j = 1; j <= h; j++) P(3, 6 - j, 'f');
+  P(2, 5, 'F'); P(4, 4, 'F');
+  if (stage >= 1) { P(1, 4, 'F'); P(2, 3, 'F'); P(5, 3, 'F'); P(4, 2, 'F'); }
+  if (stage >= 2) { P(3, 0, 'Y'); P(2, 0, 'R'); P(4, 0, 'R'); P(3, -1, 'R'); P(3, 1, 'R'); }
+}
+
+window.Sprite = { PixBuf, drawCharacter, BW, BH, OX, OY, PIVOT, glyph, bubbleFx, PAL, drawCat, drawPlant };
 
 })();

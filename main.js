@@ -17,7 +17,9 @@ if (process.platform === 'linux') {
 // ¿puede la app mover su propia ventana? (en Wayland no: la mueve el usuario con el gestor de ventanas)
 const CAN_MOVE = !WAYLAND;
 
-const W = 320, H = 520;
+let W = 320, H = 520; // tamaño actual de la ventana (cambia según se vea o no el bocadillo)
+const COMPACT = { w: 192, h: 234 }; // solo ella (lienzo 64×78 px a escala 3)
+if (WAYLAND) { W = COMPACT.w; H = COMPACT.h; }
 const PLAIN = !!process.env.IYA_PLAIN; // ventana completamente normal, para diagnóstico
 const DEBUG = PLAIN || process.argv.includes('--debug') || !!process.env.IYA_DEBUG;
 const log = (...a) => console.log('[iya]', ...a);
@@ -25,37 +27,84 @@ const log = (...a) => console.log('[iya]', ...a);
 const CAN_PASSTHROUGH = process.platform !== 'linux';
 // Proveedores de IA. Todos menos Anthropic hablan el formato "OpenAI chat completions".
 const PROVIDERS = {
+  // ---- gratis ----
   gemini: {
     name: 'Google Gemini', free: true, needsKey: true, keyPrefix: 'AIza',
     keyHint: 'Consíguela gratis en aistudio.google.com → «Get API key» (no pide tarjeta).',
     url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
+    base: 'https://generativelanguage.googleapis.com/v1beta/openai',
     model: 'gemini-3.5-flash-lite', extra: { reasoning_effort: 'low' },
   },
   groq: {
     name: 'Groq', free: true, needsKey: true, keyPrefix: 'gsk_',
     keyHint: 'Consíguela gratis en console.groq.com → API Keys (no pide tarjeta).',
-    url: 'https://api.groq.com/openai/v1/chat/completions',
+    url: 'https://api.groq.com/openai/v1/chat/completions', base: 'https://api.groq.com/openai/v1',
     model: 'llama-3.3-70b-versatile',
+  },
+  openrouter: {
+    name: 'OpenRouter', free: true, needsKey: true, keyPrefix: 'sk-or-',
+    keyHint: 'Consíguela gratis en openrouter.ai/keys (no pide tarjeta). Uso modelos gratuitos.',
+    url: 'https://openrouter.ai/api/v1/chat/completions', base: 'https://openrouter.ai/api/v1',
+    model: 'openrouter/free', headers: { 'HTTP-Referer': 'https://github.com/DBVkhov/iya-chan', 'X-Title': 'Iya-chan' },
+    modelFilter: (id) => id === 'openrouter/free' || id.endsWith(':free'),
+  },
+  cerebras: {
+    name: 'Cerebras', free: true, needsKey: true, keyPrefix: 'csk',
+    keyHint: 'Consíguela gratis en cloud.cerebras.ai (no pide tarjeta).',
+    url: 'https://api.cerebras.ai/v1/chat/completions', base: 'https://api.cerebras.ai/v1',
+    model: 'gpt-oss-120b', extra: { reasoning_effort: 'low' },
+  },
+  mistral: {
+    name: 'Mistral', free: true, needsKey: true,
+    keyHint: 'Consíguela gratis en console.mistral.ai → API Keys (el plan gratis puede usar tus mensajes para entrenar).',
+    url: 'https://api.mistral.ai/v1/chat/completions', base: 'https://api.mistral.ai/v1',
+    model: 'mistral-small-latest',
   },
   ollama: {
     name: 'Ollama (local)', free: true, needsKey: false,
     url: 'http://localhost:11434/v1/chat/completions',
     model: 'gemma3:4b',
   },
+  lmstudio: {
+    name: 'LM Studio (local)', free: true, needsKey: false,
+    url: 'http://localhost:1234/v1/chat/completions', base: 'http://localhost:1234/v1',
+    model: null, // usa el modelo que tengas cargado en LM Studio
+  },
+  // ---- de pago ----
   anthropic: {
     name: 'Claude (Anthropic)', free: false, needsKey: true, keyPrefix: 'sk-ant-',
     keyHint: 'Consíguela en console.anthropic.com → API Keys (de pago, por uso).',
     url: 'https://api.anthropic.com/v1/messages',
     model: 'claude-haiku-5-5',
   },
+  openai: {
+    name: 'OpenAI (ChatGPT)', free: false, needsKey: true, keyPrefix: 'sk-proj-',
+    keyHint: 'Consíguela en platform.openai.com → API keys (de pago, por uso).',
+    url: 'https://api.openai.com/v1/chat/completions', base: 'https://api.openai.com/v1',
+    model: 'gpt-5.6-luna', tokenParam: 'max_completion_tokens',
+    modelFilter: (id) => /^(gpt|o\d|chat)/.test(id) && !/image|audio|realtime|transcribe|tts|embedding|search/.test(id),
+  },
+  deepseek: {
+    name: 'DeepSeek', free: false, needsKey: true,
+    keyHint: 'Consíguela en platform.deepseek.com → API keys (de pago, muy barato).',
+    url: 'https://api.deepseek.com/chat/completions', base: 'https://api.deepseek.com',
+    model: 'deepseek-flash',
+  },
+  custom: {
+    name: 'Otro (compatible con OpenAI)', free: null, needsKey: false,
+    url: null, model: null, // se configura con /personalizado
+  },
 };
 
 const DEFAULT_CONFIG = {
   provider: null,               // gemini | groq | ollama | anthropic
   models: {},                   // para cambiar el modelo de un proveedor, p. ej. { "ollama": "qwen3.5:4b" }
+  custom: { url: '', model: '' }, // proveedor «Otro»: dirección base (…/v1) y modelo; la clave es opcional
   keys: {},                     // claves cifradas por proveedor
   maxTokens: 700,
   contextMessages: 40,          // cuántos mensajes recientes se envían como contexto
+  ollamaContextMessages: 12,    // con Ollama, menos historial = respuestas mucho más rápidas en CPU
+  ollamaKeepAlive: '1h',        // cuánto tiempo se queda el modelo cargado en memoria tras usarlo
   hotkey: 'CommandOrControl+Shift+Space',
   barVisible: true,
   bubbleClosed: false,
@@ -64,7 +113,27 @@ const DEFAULT_CONFIG = {
 };
 
 let win, dataDir, convPath, cfgPath, config, conversation = [];
-let drag = null, fallTimer = null;
+let drag = null, fallTimer = null, pendingSize = null;
+
+// La interfaz pide el tamaño que necesita. Con ventana móvil mantenemos fijos sus pies (abajo-centro);
+// en Wayland la ventana crece hacia la derecha/abajo y la interfaz coloca el bocadillo a su lado.
+function applySize(w, h) {
+  if (!win) return;
+  const [x, y] = win.getPosition();
+  const nx = CAN_MOVE ? Math.round(x + (W - w) / 2) : x;
+  const ny = CAN_MOVE ? y + (H - h) : y;
+  W = w; H = h;
+  win.setResizable(true);
+  if (CAN_MOVE) win.setBounds({ x: nx, y: ny, width: w, height: h });
+  else win.setSize(w, h);
+  win.setResizable(false);
+}
+ipcMain.on('resize', (_e, size) => {
+  const w = Math.max(120, Math.min(700, Math.round(size.w))), h = Math.max(120, Math.min(800, Math.round(size.h)));
+  if (w === W && h === H) return;
+  if (drag || fallTimer) { pendingSize = { w, h }; return; }
+  applySize(w, h);
+});
 
 // ---------- persistencia ----------
 function readJSON(p, fallback) { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return fallback; } }
@@ -76,7 +145,7 @@ function writeJSON(p, v) {
 function saveConfig() { writeJSON(cfgPath, config); }
 function saveConversation() { writeJSON(convPath, conversation); }
 
-const ENV_KEYS = { gemini: 'GEMINI_API_KEY', groq: 'GROQ_API_KEY', anthropic: 'ANTHROPIC_API_KEY' };
+const ENV_KEYS = { gemini: 'GEMINI_API_KEY', groq: 'GROQ_API_KEY', anthropic: 'ANTHROPIC_API_KEY', openrouter: 'OPENROUTER_API_KEY', cerebras: 'CEREBRAS_API_KEY', mistral: 'MISTRAL_API_KEY', openai: 'OPENAI_API_KEY', deepseek: 'DEEPSEEK_API_KEY' };
 function getKey(prov = config.provider) {
   if (!prov) return null;
   if (ENV_KEYS[prov] && process.env[ENV_KEYS[prov]]) return process.env[ENV_KEYS[prov]];
@@ -100,8 +169,24 @@ function providerInfo(id = config.provider) {
   if (!p) return null;
   return { id, name: p.name, free: p.free, needsKey: p.needsKey, keyHint: p.keyHint || '', hasKey: !p.needsKey || !!getKey(id), model: modelFor(id) };
 }
-function modelFor(id) { return (config.models && config.models[id]) || PROVIDERS[id].model; }
-function isReady() { const i = providerInfo(); return !!(i && i.hasKey); }
+function modelFor(id) {
+  if (id === 'custom') return (config.custom && config.custom.model) || '';
+  return (config.models && config.models[id]) || PROVIDERS[id].model || '';
+}
+function urlFor(id) {
+  if (id === 'custom') { const u = ((config.custom && config.custom.url) || '').replace(/\/+$/, ''); return u ? (u.endsWith('/chat/completions') ? u : u + '/chat/completions') : null; }
+  return PROVIDERS[id].url;
+}
+function baseFor(id) {
+  if (id === 'custom') { const u = urlFor('custom'); return u ? u.replace(/\/chat\/completions$/, '') : null; }
+  return PROVIDERS[id].base || null;
+}
+function isReady() {
+  const i = providerInfo();
+  if (!i || !i.hasKey) return false;
+  if (config.provider === 'custom') return !!(urlFor('custom') && modelFor('custom'));
+  return true;
+}
 
 // ---------- ventana ----------
 function clampToScreen(x, y) {
@@ -224,6 +309,7 @@ function startFall({ vx, vy }) {
       win.setPosition(Math.round(x), Math.round(y));
       stopFall();
       send('landed', { speed: fvy });
+      if (pendingSize) { const p = pendingSize; pendingSize = null; applySize(p.w, p.h); }
       config.position = { x: Math.round(x), y: Math.round(y) }; saveConfig();
       return;
     }
@@ -247,31 +333,42 @@ ipcMain.on('set-ignore', (_e, v) => { if (win && !drag && CAN_PASSTHROUGH) win.s
 // ---------- estado de la interfaz ----------
 ipcMain.on('set-ui', (_e, patch) => {
   for (const k of ['barVisible', 'bubbleClosed']) if (k in patch) config[k] = !!patch[k];
+  if ('birthday' in patch && /^\d\d-\d\d$/.test(patch.birthday)) config.birthday = patch.birthday;
   saveConfig();
 });
 
 ipcMain.handle('get-state', () => {
   const last = [...conversation].reverse().find((m) => m.role === 'assistant');
-  return { canMove: CAN_MOVE, suggestKeepAbove: WAYLAND && KDE && !config.kdeRule, ready: isReady(), provider: providerInfo(), barVisible: config.barVisible, bubbleClosed: config.bubbleClosed, last: last ? last.content : null };
+  return { birthday: config.birthday || null, canMove: CAN_MOVE, suggestKeepAbove: WAYLAND && KDE && !config.kdeRule, ready: isReady(), provider: providerInfo(), barVisible: config.barVisible, bubbleClosed: config.bubbleClosed, last: last ? last.content : null };
 });
 
 ipcMain.handle('set-provider', (_e, id) => {
   if (!PROVIDERS[id]) return null;
   config.provider = id; saveConfig();
+  warmOllama(true);
   return providerInfo();
 });
 
 // Guarda una clave. Si por el prefijo es de otro proveedor, cambia a ese proveedor.
 ipcMain.handle('set-key', (_e, raw) => {
   const key = String(raw).trim();
-  const match = Object.keys(PROVIDERS).find((id) => PROVIDERS[id].keyPrefix && key.startsWith(PROVIDERS[id].keyPrefix));
-  const prov = match || config.provider;
-  if (!prov || !PROVIDERS[prov].needsKey || key.length < 20 || /\s/.test(key)) return { ok: false };
+  // si el prefijo identifica claramente otro servicio, cambiamos a ese; si no, es del proveedor actual
+  const matches = Object.keys(PROVIDERS).filter((id) => PROVIDERS[id].keyPrefix && key.startsWith(PROVIDERS[id].keyPrefix))
+    .sort((a, b) => PROVIDERS[b].keyPrefix.length - PROVIDERS[a].keyPrefix.length);
+  const prov = matches.includes(config.provider) ? config.provider : (matches[0] || config.provider);
+  const keyOptional = prov === 'custom';
+  if (!prov || (!PROVIDERS[prov].needsKey && !keyOptional) || key.length < 8 || /\s/.test(key)) return { ok: false };
   config.provider = prov;
   setKey(prov, key);
   return { ok: true, provider: providerInfo() };
 });
 ipcMain.handle('reset-key', () => { setKey(config.provider, null); return true; });
+ipcMain.handle('set-custom', (_e, { url, model, key }) => {
+  config.custom = { url: String(url || '').trim(), model: String(model || '').trim() };
+  config.provider = 'custom';
+  if (key) setKey('custom', String(key).trim()); else saveConfig();
+  return providerInfo();
+});
 
 ipcMain.handle('check-ollama', async () => {
   try {
@@ -302,7 +399,8 @@ function confirmClear() {
 function systemPrompt() {
   const now = new Date().toLocaleString('es-ES', { dateStyle: 'full', timeStyle: 'short' });
   const engine = config.provider === 'anthropic' ? 'Claude, de Anthropic' : PROVIDERS[config.provider].name;
-  const who = 'Eres Iya-chan, una mascota de escritorio pixel-art (una chica anime con sudadera y un pelo rebelde con un mechón de antena) que ayuda a su usuario. Si te preguntan qué modelo de IA eres, di con sinceridad que funcionas con ' + engine + ' (modelo ' + modelFor(config.provider) + ').';
+  const modelName = modelFor(config.provider) || 'el modelo cargado';
+  const who = 'Eres Iya-chan, una mascota de escritorio pixel-art (una chica anime con sudadera y un pelo rebelde con un mechón de antena) que ayuda a su usuario. Si te preguntan qué modelo de IA eres, di con sinceridad que funcionas con ' + engine + ' (modelo ' + modelName + ').';
   return [
     who,
     'El usuario te escribe desde una barrita y tú contestas en un bocadillo de cómic pequeño, así que:',
@@ -316,8 +414,8 @@ function systemPrompt() {
   ].join('\n');
 }
 
-function buildContext() {
-  let msgs = conversation.slice(-config.contextMessages).map((m) => ({ role: m.role, content: m.content }));
+function buildContext(n = config.contextMessages) {
+  let msgs = conversation.slice(-n).map((m) => ({ role: m.role, content: m.content }));
   while (msgs.length && msgs[0].role !== 'user') msgs.shift();
   return msgs;
 }
@@ -340,32 +438,124 @@ async function askAnthropic(key) {
   return reply;
 }
 
+async function lmstudioModel() {
+  try {
+    const r = await fetch(PROVIDERS.lmstudio.base + '/models');
+    const d = await r.json();
+    return (d.data && d.data[0] && d.data[0].id) || null;
+  } catch { return null; }
+}
+
 async function askOpenAICompatible(id, key) {
   const p = PROVIDERS[id];
-  const headers = { 'content-type': 'application/json' };
+  const url = urlFor(id);
+  if (!url) throw new Error('Falta la dirección del servicio. Escribe /personalizado para configurarlo.');
+  let model = modelFor(id);
+  if (id === 'lmstudio' && !model) {
+    model = await lmstudioModel();
+    if (!model) { const e = new Error('lmstudio-sin-modelo'); e.lmstudio = true; throw e; }
+  }
+  const headers = Object.assign({ 'content-type': 'application/json' }, p.headers || {});
   if (key) headers.authorization = `Bearer ${key}`;
   const body = Object.assign({
-    model: modelFor(id),
-    max_tokens: config.maxTokens,
+    model,
+    [p.tokenParam || 'max_tokens']: config.maxTokens,
     messages: [{ role: 'system', content: systemPrompt() }, ...buildContext()],
   }, p.extra || {});
-  if (id === 'ollama') body.stream = false;
-  const res = await fetch(p.url, { method: 'POST', headers, body: JSON.stringify(body) });
+  const res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body) });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) { const err = new Error(errMessage(data, res.status)); err.status = res.status; throw err; }
   const choice = data.choices && data.choices[0];
-  let reply = choice && choice.message && choice.message.content || '';
-  reply = reply.replace(/<think>[\s\S]*?<\/think>/g, '').trim(); // modelos "pensantes" locales
+  let reply = (choice && choice.message && choice.message.content) || '';
+  if (Array.isArray(reply)) reply = reply.map((c) => c.text || '').join('');
+  reply = String(reply).replace(/<think>[\s\S]*?<\/think>/g, '').trim();
   if (choice && choice.finish_reason === 'length') reply += ' (…me he quedado sin espacio)';
   return reply;
 }
 
+// lista de modelos disponibles de un proveedor (para el menú)
+const modelCache = {};
+async function listModels(id) {
+  const c = modelCache[id];
+  if (c && Date.now() - c.t < 10 * 60 * 1000) return c.list;
+  let list = [];
+  try {
+    if (id === 'ollama') {
+      const r = await fetch(OLLAMA + '/api/tags');
+      list = ((await r.json()).models || []).map((m) => ({ id: m.name, label: `${m.name}  (${(m.size / 1e9).toFixed(1)} GB)` }));
+    } else if (id === 'anthropic') {
+      const r = await fetch('https://api.anthropic.com/v1/models?limit=50', { headers: { 'x-api-key': getKey('anthropic') || '', 'anthropic-version': '2023-06-01' } });
+      list = ((await r.json()).data || []).map((m) => ({ id: m.id, label: m.display_name || m.id }));
+    } else if (baseFor(id)) {
+      const headers = Object.assign({}, PROVIDERS[id].headers || {});
+      const key = getKey(id); if (key) headers.authorization = `Bearer ${key}`;
+      const r = await fetch(baseFor(id) + '/models', { headers });
+      const d = await r.json();
+      list = (d.data || d.models || []).map((m) => ({ id: String(m.id || m.name || '').replace(/^models\//, ''), label: String(m.id || m.name || '').replace(/^models\//, '') }))
+        .filter((m) => m.id && (!PROVIDERS[id].modelFilter || PROVIDERS[id].modelFilter(m.id)));
+      if (id === 'openrouter' && !list.some((m) => m.id === 'openrouter/free')) list.unshift({ id: 'openrouter/free', label: 'openrouter/free (elige uno gratis)' });
+    }
+  } catch {}
+  list = list.slice(0, 30);
+  modelCache[id] = { t: Date.now(), list };
+  return list;
+}
+
+// Ollama con su API nativa: respuesta en streaming y el modelo se queda cargado en memoria
+const OLLAMA = 'http://localhost:11434';
+async function askOllama(onChunk) {
+  const body = {
+    model: modelFor('ollama'), stream: true, keep_alive: config.ollamaKeepAlive,
+    options: { num_predict: config.maxTokens, num_ctx: 4096 },
+    messages: [{ role: 'system', content: systemPrompt() }, ...buildContext(config.ollamaContextMessages)],
+  };
+  const res = await fetch(OLLAMA + '/api/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  if (!res.ok) {
+    const d = await res.json().catch(() => ({}));
+    const err = new Error(d.error || `HTTP ${res.status}`); err.status = res.status; throw err;
+  }
+  const reader = res.body.getReader(); const dec = new TextDecoder();
+  let buf = '', full = '';
+  for (;;) {
+    const r = await reader.read();
+    if (r.done) break;
+    buf += dec.decode(r.value, { stream: true });
+    let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+      if (!line) continue;
+      const j = JSON.parse(line);
+      if (j.error) throw new Error(j.error);
+      const piece = (j.message && j.message.content) || '';
+      if (piece) { full += piece; onChunk(piece); }
+      if (j.done && j.done_reason === 'length') full += ' (…me he quedado sin espacio)';
+    }
+  }
+  return full.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
+}
+// carga el modelo en memoria sin generar nada (para que la primera respuesta no tarde tanto)
+let lastWarm = 0;
+function warmOllama(force = false) {
+  if (config.provider !== 'ollama') return;
+  if (!force && Date.now() - lastWarm < 60000) return;
+  lastWarm = Date.now();
+  fetch(OLLAMA + '/api/generate', { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ model: modelFor('ollama'), keep_alive: config.ollamaKeepAlive }) })
+    .then(() => log('ollama · modelo cargado:', modelFor('ollama'))).catch(() => {});
+}
+ipcMain.on('warm', () => warmOllama());
+
 function friendlyError(err) {
   const id = config.provider, s = err.status, msg = err.message || String(err);
+  if (err.lmstudio) return 'LM Studio está abierto pero no tiene ningún modelo cargado. Carga uno en LM Studio (y activa el servidor local).';
+  if (id === 'lmstudio' && (err.cause || /fetch failed|ECONNREFUSED/i.test(msg)))
+    return 'No encuentro LM Studio. Ábrelo, carga un modelo y activa «Start Server» (puerto 1234).';
   if (id === 'ollama' && (err.cause || /fetch failed|ECONNREFUSED/i.test(msg)))
     return 'No encuentro Ollama en tu ordenador. Instálalo desde ollama.com, ábrelo y vuelve a intentarlo.';
   if (id === 'ollama' && (s === 404 || /not found/i.test(msg)))
     return `Me falta descargar mi cerebro 🧠. Abre una terminal y escribe:\nollama pull ${modelFor('ollama')}`;
+  if (s === 402) return 'Ese servicio dice que no hay saldo o créditos en la cuenta.';
+  if (s === 404 && /model/i.test(msg)) return `Ese servicio no reconoce el modelo «${modelFor(id)}». Elige otro con clic derecho → Modelo.`;
   if (s === 401 || s === 403 || /api key not valid|invalid api key/i.test(msg))
     return 'La clave no es válida. Escribe /key para poner otra.';
   if (s === 429)
@@ -374,12 +564,15 @@ function friendlyError(err) {
   return msg;
 }
 
-ipcMain.handle('send-message', async (_e, text) => {
+ipcMain.handle('send-message', async (e, text) => {
   if (!isReady()) return { error: 'Primero hay que elegir proveedor de IA (clic derecho → Proveedor de IA).' };
   const key = getKey();
   conversation.push({ role: 'user', content: String(text), ts: new Date().toISOString() });
   try {
-    let reply = config.provider === 'anthropic' ? await askAnthropic(key) : await askOpenAICompatible(config.provider, key);
+    const onChunk = (piece) => { if (!e.sender.isDestroyed()) e.sender.send('chunk', piece); };
+    let reply = config.provider === 'anthropic' ? await askAnthropic(key)
+      : config.provider === 'ollama' ? await askOllama(onChunk)
+      : await askOpenAICompatible(config.provider, key);
     reply = reply || '…';
     conversation.push({ role: 'assistant', content: reply, ts: new Date().toISOString() });
     saveConversation();
@@ -395,6 +588,28 @@ ipcMain.handle('send-message', async (_e, text) => {
 function sh(cmd, args) {
   return new Promise((r) => execFile(cmd, args, { timeout: 6000 }, (e, out) => r(e ? null : String(out).trim())));
 }
+// esquina inferior izquierda de la pantalla principal, por encima del panel de KDE
+function kdeCornerPosition() {
+  const d = screen.getPrimaryDisplay();
+  const b = d.bounds, wa = d.workArea;
+  let bottom = b.y + b.height;
+  if (wa.y + wa.height < bottom) bottom = wa.y + wa.height; // el sistema ya descuenta el panel
+  else {
+    // en Wayland Electron no conoce el panel: lo leemos de la configuración de Plasma
+    let thick = 44, atBottom = true;
+    try {
+      const rc = fs.readFileSync(path.join(app.getPath('home'), '.config', 'plasmashellrc'), 'utf8');
+      const t = [...rc.matchAll(/^thickness=(\d+)/gm)].map((m) => +m[1]);
+      if (t.length) thick = Math.max(...t);
+      const ap = fs.readFileSync(path.join(app.getPath('home'), '.config', 'plasma-org.kde.plasma.desktop-appletsrc'), 'utf8');
+      const locs = [...ap.matchAll(/^location=(\d+)/gm)].map((m) => +m[1]);
+      if (locs.length) atBottom = locs.includes(4);
+    } catch {}
+    if (atBottom) bottom -= thick;
+  }
+  return { x: Math.round(b.x + 6), y: Math.round(bottom - COMPACT.h) };
+}
+
 async function kdeKeepAbove() {
   const kw = (await sh('sh', ['-c', 'command -v kwriteconfig6'])) ? 'kwriteconfig6' : ((await sh('sh', ['-c', 'command -v kwriteconfig5'])) ? 'kwriteconfig5' : null);
   if (!kw) return { ok: false, error: 'No encuentro kwriteconfig6 (¿es KDE Plasma?).' };
@@ -409,6 +624,16 @@ async function kdeKeepAbove() {
     ['skippager', 'true'], ['skippagerrule', '2'],
     ['skipswitcher', 'true'], ['skipswitcherrule', '2'],
   ];
+  const pos = kdeCornerPosition();
+  pairs.push(['position', `${pos.x},${pos.y}`], ['positionrule', '3']); // 3 = aplicar al abrir (luego puedes moverla)
+  // ¿ya está la regla tal cual? entonces no hace falta tocar nada (ni hacer esperar a KDE)
+  let same = true;
+  for (const [k, v] of pairs) {
+    const cur = await sh(kr, ['--file', 'kwinrulesrc', '--group', G, '--key', k]);
+    if (cur !== v) { same = false; break; }
+  }
+  const curList = ((await sh(kr, ['--file', 'kwinrulesrc', '--group', 'General', '--key', 'rules'])) || '').split(',').map((x) => x.trim());
+  if (same && curList.includes(G)) { config.kdeRule = 'done'; saveConfig(); log('regla de KDE ya al día · esquina:', JSON.stringify(pos)); return { ok: true, reloaded: true, changed: false }; }
   for (const [k, v] of pairs) await set(k, v);
   const cur = (await sh(kr, ['--file', 'kwinrulesrc', '--group', 'General', '--key', 'rules'])) || '';
   const list = cur.split(',').map((x) => x.trim()).filter(Boolean);
@@ -419,8 +644,9 @@ async function kdeKeepAbove() {
     || (await sh('qdbus', ['org.kde.KWin', '/KWin', 'reconfigure'])) !== null
     || (await sh('dbus-send', ['--session', '--type=method_call', '--dest=org.kde.KWin', '/KWin', 'org.kde.KWin.reconfigure'])) !== null;
   config.kdeRule = 'done'; saveConfig();
-  log('regla de KDE creada · recargada:', reloaded);
-  return { ok: true, reloaded };
+  log('regla de KDE creada · recargada:', reloaded, '· esquina:', JSON.stringify(pos));
+  await new Promise((r) => setTimeout(r, 1200)); // dar tiempo a KDE a cargar la regla antes de abrir la ventana
+  return { ok: true, reloaded, changed: true };
 }
 ipcMain.handle('kde-keep-above', () => kdeKeepAbove());
 ipcMain.on('kde-rule-declined', () => { config.kdeRule = 'declined'; saveConfig(); });
@@ -559,7 +785,8 @@ function exportHistory() {
   shell.openPath(p);
 }
 
-ipcMain.on('context-menu', () => {
+ipcMain.on('context-menu', async () => {
+  const models = config.provider && config.provider !== 'custom' ? await listModels(config.provider) : [];
   const login = process.platform !== 'linux' ? app.getLoginItemSettings().openAtLogin : false;
   const menu = Menu.buildFromTemplate([
     { label: config.barVisible ? 'Ocultar barra de texto' : 'Mostrar barra de texto', click: () => send('menu', 'toggle-bar') },
@@ -570,12 +797,20 @@ ipcMain.on('context-menu', () => {
     {
       label: 'Proveedor de IA',
       submenu: Object.keys(PROVIDERS).map((id) => ({
-        label: `${PROVIDERS[id].name}${PROVIDERS[id].free ? ' — gratis' : ' — de pago'}`,
+        label: `${PROVIDERS[id].name}${PROVIDERS[id].free === true ? ' — gratis' : PROVIDERS[id].free === false ? ' — de pago' : ''}`,
         type: 'radio', checked: config.provider === id,
         click: () => send('menu', 'provider:' + id),
       })),
     },
-    { label: 'Cambiar clave del proveedor', enabled: !!(config.provider && PROVIDERS[config.provider].needsKey), click: () => { setKey(config.provider, null); send('menu', 'key-reset'); } },
+    ...(config.provider && config.provider !== 'custom' ? [{
+      label: 'Modelo',
+      submenu: models.length ? models.map((m) => ({
+        label: m.label, type: 'radio',
+        checked: modelFor(config.provider) === m.id || modelFor(config.provider) + ':latest' === m.id,
+        click: () => { config.models[config.provider] = m.id; saveConfig(); warmOllama(true); send('menu', 'model:' + m.id); },
+      })) : [{ label: config.provider === 'ollama' ? 'No encuentro modelos (¿está Ollama en marcha?)' : 'No he podido obtener la lista de modelos', enabled: false }],
+    }] : []),
+    { label: 'Cambiar clave del proveedor', enabled: !!(config.provider && (PROVIDERS[config.provider].needsKey || config.provider === 'custom')), click: () => { setKey(config.provider, null); send('menu', 'key-reset'); } },
     {
       label: 'Colores',
       submenu: [
@@ -649,7 +884,7 @@ if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', () => { if (win) { bringToCursorDisplay(); win.show(); send('menu', 'focus-input'); } });
 
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
     dataDir = app.getPath('userData');
     // si había datos de la versión anterior (Claude-chan), los traemos
     const oldDir = path.join(app.getPath('appData'), 'Claude-chan');
@@ -679,7 +914,10 @@ else {
       return runWindowTest();
     }
     if (process.platform === 'darwin' && app.dock) app.dock.hide();
+    // en KDE/Wayland, si ya aceptaste la regla, la actualizamos (posición de la esquina) antes de abrir la ventana
+    if (WAYLAND && KDE && config.kdeRule === 'done') { try { await kdeKeepAbove(); } catch {} }
     createWindow();
+    setTimeout(() => warmOllama(true), 3000);
 
     // en Wayland el atajo global pide permiso al sistema y no puede traer la ventana al frente: no lo registramos
     if (!WAYLAND) try {
