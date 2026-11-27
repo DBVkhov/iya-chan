@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'" />
+  <title>Iya-chan</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="stage">
+    <div id="panel" class="hidden">
+      <div id="msg" class="hidden">
+        <button id="close" title="Cerrar mensaje" aria-label="Cerrar">✕</button>
+        <div id="text"></div>
+      </div>
+      <form id="bar" class="hidden" autocomplete="off">
+        <input id="input" type="text" maxlength="4000" placeholder="Pregúntame algo…" spellcheck="true" />
+        <button id="send" type="submit" title="Enviar">▶</button>
+      </form>
+    </div>
+    <canvas id="pet"></canvas>
+  </div>
+  <script src="sprite.js"></script>
+  <script src="pet.js"></script>
+</body>
+</html>
