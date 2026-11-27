@@ -20,6 +20,8 @@ const CAN_MOVE = !WAYLAND;
 let W = 320, H = 520; // tamaño actual de la ventana (cambia según se vea o no el bocadillo)
 const COMPACT = { w: 192, h: 234 }; // solo ella (lienzo 64×78 px a escala 3)
 if (WAYLAND) { W = COMPACT.w; H = COMPACT.h; }
+// en Wayland, KDE mueve la ventana si cambia de tamaño: por defecto tamaño fijo (se puede desactivar en el menú)
+const isFixed = () => WAYLAND && config.fixedWindow !== false;
 const PLAIN = !!process.env.IYA_PLAIN; // ventana completamente normal, para diagnóstico
 const DEBUG = PLAIN || process.argv.includes('--debug') || !!process.env.IYA_DEBUG;
 const log = (...a) => console.log('[iya]', ...a);
@@ -123,12 +125,12 @@ function applySize(w, h) {
   const nx = CAN_MOVE ? Math.round(x + (W - w) / 2) : x;
   const ny = CAN_MOVE ? y + (H - h) : y;
   W = w; H = h;
-  win.setResizable(true);
-  if (CAN_MOVE) win.setBounds({ x: nx, y: ny, width: w, height: h });
-  else win.setSize(w, h);
-  win.setResizable(false);
+  if (CAN_MOVE) { win.setResizable(true); win.setBounds({ x: nx, y: ny, width: w, height: h }); win.setResizable(false); }
+  else { win.setSize(w, h); log('tamaño de ventana:', w, 'x', h); } // en Wayland: un solo cambio, sin tocar el bloqueo de tamaño
 }
+const EXPANDED = { w: 396, h: 234 }; // ventana fija en Wayland: ella + bocadillo de 220 px
 ipcMain.on('resize', (_e, size) => {
+  if (isFixed()) return; // tamaño fijo
   const w = Math.max(120, Math.min(700, Math.round(size.w))), h = Math.max(120, Math.min(800, Math.round(size.h)));
   if (w === W && h === H) return;
   if (drag || fallTimer) { pendingSize = { w, h }; return; }
@@ -217,7 +219,7 @@ function createWindow() {
       webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
   } else win = new BrowserWindow({
     width: W, height: H, x, y,
-    frame: DEBUG, transparent: !DEBUG, resizable: false, maximizable: false, fullscreenable: false,
+    frame: DEBUG, transparent: !DEBUG, resizable: WAYLAND && !isFixed(), maximizable: false, fullscreenable: false,
     alwaysOnTop: true, skipTaskbar: !DEBUG, hasShadow: false, backgroundColor: DEBUG ? '#7894b0' : '#00000000',
     title: 'Iya-chan',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
@@ -226,6 +228,7 @@ function createWindow() {
     win.setAlwaysOnTop(true, 'floating');
     win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   }
+  if (isFixed() && !PLAIN) { W = EXPANDED.w; H = EXPANDED.h; win.setSize(W, H); }
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   if (CAN_PASSTHROUGH && !DEBUG) win.setIgnoreMouseEvents(true, { forward: true });
   win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' }; });
@@ -339,7 +342,7 @@ ipcMain.on('set-ui', (_e, patch) => {
 
 ipcMain.handle('get-state', () => {
   const last = [...conversation].reverse().find((m) => m.role === 'assistant');
-  return { birthday: config.birthday || null, canMove: CAN_MOVE, suggestKeepAbove: WAYLAND && KDE && !config.kdeRule, ready: isReady(), provider: providerInfo(), barVisible: config.barVisible, bubbleClosed: config.bubbleClosed, last: last ? last.content : null };
+  return { fixedWindow: isFixed(), birthday: config.birthday || null, canMove: CAN_MOVE, suggestKeepAbove: WAYLAND && KDE && !config.kdeRule, ready: isReady(), provider: providerInfo(), barVisible: config.barVisible, bubbleClosed: config.bubbleClosed, last: last ? last.content : null };
 });
 
 ipcMain.handle('set-provider', (_e, id) => {
@@ -607,7 +610,9 @@ function kdeCornerPosition() {
     } catch {}
     if (atBottom) bottom -= thick;
   }
-  return { x: Math.round(b.x + 6), y: Math.round(bottom - COMPACT.h) };
+  const w = isFixed() ? EXPANDED.w : COMPACT.w;
+  const x = config.corner === 'left' ? b.x + 6 : b.x + b.width - w - 6; // por defecto, esquina inferior derecha
+  return { x: Math.round(x), y: Math.round(bottom - COMPACT.h) };
 }
 
 async function kdeKeepAbove() {
@@ -824,6 +829,15 @@ ipcMain.on('context-menu', async () => {
     { type: 'separator' },
     ...(process.platform !== 'linux' ? [{ label: 'Iniciar con el ordenador', type: 'checkbox', checked: login, click: (i) => app.setLoginItemSettings({ openAtLogin: i.checked }) }] : []),
     ...(WAYLAND && KDE ? [{ label: 'Siempre encima (regla de KDE)', click: () => send('menu', 'kde-rule') }] : []),
+    ...(WAYLAND && KDE ? [{ label: 'Esquina al abrir', submenu: [['right', 'Abajo a la derecha'], ['left', 'Abajo a la izquierda']].map(([v, l]) => ({
+      label: l, type: 'radio', checked: (config.corner || 'right') === v,
+      click: async () => { config.corner = v; saveConfig(); if (config.kdeRule === 'done') await kdeKeepAbove(); send('menu', 'corner-changed'); },
+    })) }] : []),
+    ...(WAYLAND ? [{ label: 'Ventana de tamaño fijo (recomendado en KDE)', type: 'checkbox', checked: isFixed(), click: (i) => {
+      config.fixedWindow = i.checked; saveConfig();
+      if (i.checked) { W = EXPANDED.w; H = EXPANDED.h; win.setSize(W, H); }
+      send('menu', i.checked ? 'fixed-on' : 'fixed-off');
+    } }] : []),
     { label: 'Ayuda', click: () => send('menu', 'help') },
     { label: 'Salir', click: () => app.quit() },
   ]);

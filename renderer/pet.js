@@ -135,7 +135,19 @@ const st = {
 };
 const ui = { barVisible: true, ready: true, provider: null, busy: false, lastReply: '', canMove: true };
 
-function setMode(m, data = {}) { st.mode = m; st.t0 = performance.now(); st.data = data; }
+function setMode(m, data = {}) {
+  // mientras camina con el bocadillo no la interrumpimos: lo demás espera a que llegue
+  if ((st.mode === 'gohome' || st.mode === 'goaway') && !['gohome', 'goaway', 'outbed', 'tobed', 'sleep'].includes(m) && !data.force) {
+    if (m !== 'idle') st.queued = [m, data];
+    return;
+  }
+  st.mode = m; st.t0 = performance.now(); st.data = data;
+}
+function arrive() { // al terminar de caminar: hace lo que quedó pendiente
+  const q = st.queued; st.queued = null;
+  st.mode = 'idle'; st.t0 = performance.now(); st.data = {};
+  if (q) setMode(q[0], q[1]);
+}
 function touch() {
   st.lastInteract = performance.now();
   if (st.mode === 'sleep' || st.mode === 'tobed') { setMode('outbed'); }
@@ -248,11 +260,41 @@ function computePose(t, T) {
       const step = Math.floor(T / 150) % 2;
       p.legs = step ? 'walkA' : 'walkB'; p.arms = ['walk', 'walk']; p.armPhase = T / 150 * Math.PI;
       p.hy = step; p.ahoge = Math.sin(T / 75) * 1.5;
-      if (!st.walkBusy) {
+      if (stageWalk()) {
+        // pasea dentro de su ventana
+        const before = charX; setCharX(charX + st.data.dir * WALK_SPEED * st.dt / 1000);
+        if (charX === before) { setMode('idle'); placeGrab(); }
+      } else if (!st.walkBusy) {
         st.walkBusy = true;
         api.moveBy(st.data.dir * 2).then((r) => { st.walkBusy = false; if (r && r.edge && st.mode === 'walk') setMode('idle'); }).catch(() => { st.walkBusy = false; });
       }
-      if (t > st.data.dur) setMode('idle');
+      if (t > st.data.dur) { setMode('idle'); placeGrab(); }
+      break;
+    }
+    case 'gohome': {
+      // vuelve caminando a su sitio trayendo el bocadillo
+      const step = Math.floor(T / 180) % 2;
+      p.legs = step ? 'walkA' : 'walkB'; p.arms = ['walk', 'walk']; p.armPhase = T / 180 * Math.PI; p.hy = step;
+      st.facing = -1; setCharX(charX - CARRY_SPEED * st.dt / 1000);
+      if (charX <= 0) { st.facing = 1; const after = st.data.after; arrive(); placeGrab(); if (after) after(); }
+      break;
+    }
+    case 'goaway': {
+      // se va hacia la derecha empujando el bocadillo fuera
+      const step = Math.floor(T / 180) % 2;
+      p.legs = step ? 'walkA' : 'walkB'; p.arms = ['walk', 'walk']; p.armPhase = T / 180 * Math.PI; p.hy = step;
+      st.facing = 1;
+      if (charX < HOME_RIGHT()) setCharX(charX + CARRY_SPEED * st.dt / 1000);
+      else {
+        // ella ya está en su sitio: el bocadillo termina de salir deslizándose solo
+        p.legs = 'stand'; p.arms = ['down', 'down']; p.hy = 0;
+        panelExtra += CARRY_SPEED * 1.4 * st.dt / 1000; setCharX(charX);
+        if (cv.width - 26 + charX + panelExtra - 15 >= STAGE_W) {
+          const after = st.data.after; arrive(); placeGrab();
+          if (after) after(); else { panel.classList.add('hidden'); }
+          panelExtra = 0; setCharX(charX);
+        }
+      }
       break;
     }
     case 'wave':
@@ -317,7 +359,7 @@ function computePose(t, T) {
       p.legs = step ? 'walkA' : 'walkB'; p.arms = ['walk', 'walk']; p.armPhase = T / 210 * Math.PI;
       p.hy = step; p.ahoge = Math.sin(T / 105) * 1.4; p.mouth = 'smile';
       p.hairSway = -st.data.dir * 0.6;
-      if (t > 3000) { st.facing = 1; setMode('idle'); } // por si acaso; normalmente termina con la ventana
+      if (t > (st.data.until || 3000)) { st.facing = 1; setMode('idle'); }
       break;
     }
     case 'broom': {
@@ -664,8 +706,20 @@ function drawBed(T, cover = 1) {
 
 // ---------- bucle de animación ----------
 let hopY = 0;
+let lastFrameT = 0;
+const fpsLog = {};
 function frame(T) {
   const t = T - st.t0;
+  const rawDt = lastFrameT ? T - lastFrameT : 16;
+  st.dt = Math.min(50, rawDt); // ms desde el fotograma anterior (máx. 50 para evitar saltos)
+  lastFrameT = T;
+  // medidor: fotogramas por segundo mientras camina con el bocadillo
+  if (st.mode === 'gohome' || st.mode === 'goaway') { (fpsLog.d = fpsLog.d || []).push(rawDt); }
+  else if (fpsLog.d && fpsLog.d.length > 10) {
+    const d = fpsLog.d, avg = d.reduce((a, b) => a + b, 0) / d.length;
+    console.log(`fps caminando: ${Math.round(1000 / avg)} de media, fotograma más lento ${Math.round(Math.max(...d))} ms, ${d.filter((x) => x > 34).length} de ${d.length} fotogramas tardaron más de 34 ms`);
+    fpsLog.d = null;
+  } else fpsLog.d = null;
 
   // físicas: balanceo al estar agarrada
   if (st.mode === 'held') {
@@ -690,6 +744,9 @@ function frame(T) {
   else if (st.mode === 'wake') hopY = -Math.max(0, Math.sin(Math.min(1, t / 300) * Math.PI)) * 8;
   else hopY = 0;
 
+  // nada debe desplazar la página (p. ej. el foco en la barra mientras entra el bocadillo)
+  if (document.scrollingElement && (document.scrollingElement.scrollLeft || document.scrollingElement.scrollTop)) { document.scrollingElement.scrollLeft = 0; document.scrollingElement.scrollTop = 0; }
+  { const sg = document.getElementById('stage'); if (sg.scrollLeft || sg.scrollTop) { sg.scrollLeft = 0; sg.scrollTop = 0; } }
   // comportamiento automático
   idleBrain(T);
   // en la cama no se arrastra: así un clic en cualquier parte de la cama la despierta
@@ -760,7 +817,7 @@ function idleBrain(T) {
   const typing = document.activeElement === input && input.value.length > 0;
   const quiet = typing || st.talking;
   const opts = [
-    ['walk', ui.canMove && !quiet ? 14 : 0], ['look', 10], ['stretch', 6], ['hum', 7], ['wave', 4],
+    ['walk', (ui.canMove || (stageWalk() && panel.classList.contains('hidden'))) && !quiet ? 14 : 0], ['look', 10], ['stretch', 6], ['hum', 7], ['wave', 4],
     ['dance', quiet ? 0 : 6], ['sneeze', 3], ['sit', 9], ['tea', 7], ['snack', 5], ['read', 7],
     ['game', 6], ['gum', 4], ['twirl', quiet ? 0 : 3], ['bored', idleFor > 40000 ? 8 : 0],
     ['music', 6], ['phone', 6], ['selfie', 3], ['bubbles', 4], ['plane', 4], ['exercise', quiet ? 0 : 3],
@@ -769,7 +826,11 @@ function idleBrain(T) {
   ];
   let total = opts.reduce((s, o) => s + o[1], 0), x = Math.random() * total, pick = 'nothing';
   for (const [k, w] of opts) { if ((x -= w) < 0) { pick = k; break; } }
-  if (pick === 'walk') { const dir = Math.random() < 0.5 ? -1 : 1; st.facing = dir; setMode('walk', { dir, dur: rand(1200, 3200) }); }
+  if (pick === 'walk') {
+    let dir = Math.random() < 0.5 ? -1 : 1;
+    if (stageWalk()) { if (charX < 5) dir = 1; else if (charX > STAGE_W - cv.width - 5) dir = -1; }
+    st.facing = dir; setMode('walk', { dir, dur: rand(1200, 3200) });
+  }
   else if (pick === 'sit') setMode('tosit', { dur: rand(7000, 14000) });
   else if (pick !== 'nothing') setMode(pick);
   // si no, se queda quieta respirando
@@ -880,7 +941,7 @@ function onPetClick() {
   setMode('happy');
   spawn('heart', HEAD_X + 6, HEAD_TOP - 4, 0.01, -0.04, 900);
   setBar(!ui.barVisible);
-  if (ui.barVisible) { setTimeout(() => input.focus(), 30); api.warm && api.warm(); }
+  if (ui.barVisible) { setTimeout(() => input.focus({ preventScroll: true }), 30); api.warm && api.warm(); }
 }
 
 // ---------- Wayland: zona para arrastrar con el gestor de ventanas ----------
@@ -889,8 +950,9 @@ function setupWindowManagerDrag() {
   g.id = 'grab';
   g.title = 'Arrástrame por aquí';
   const top = (OY + 22) * S, bottom = (BH - (OY + 57)) * S;
+  const GW = 24 * S;
   Object.assign(g.style, {
-    position: 'absolute', left: (cv.width / 2) + 'px', transform: 'translateX(-50%)', width: (24 * S) + 'px',
+    position: 'absolute', left: Math.round(charX + cv.width / 2 - GW / 2) + 'px', width: GW + 'px',
     top: top + 'px', height: ((OY + 57) * S - top) + 'px',
     webkitAppRegion: 'drag', cursor: 'grab', zIndex: 1,
   });
@@ -901,18 +963,36 @@ let grabEl = null;
 
 // ---------- tamaño de ventana ajustado al contenido ----------
 let SIDE = false; // bocadillo al lado (Wayland) en vez de encima
+const STAGE_W = 396;  // ancho de la ventana fija en Wayland
+let charX = 0;        // posición de Iya-chan dentro de la ventana (px)
+function stageWalk() { return SIDE && ui.fixedWindow; }
+const HOME_RIGHT = () => STAGE_W - cv.width; // donde descansa con el bocadillo cerrado
+const WALK_SPEED = 60;   // px/s paseando (1 px por fotograma a 60 Hz)
+const CARRY_SPEED = 120; // px/s llevando el bocadillo (2 px por fotograma: paso uniforme, ≈ 1,7 s)
+// Se mueven con transform (solo desplaza lo ya pintado, sin volver a dibujar el bocadillo: mucho más fluido sin GPU)
+let panelExtra = 0; // desplazamiento extra del bocadillo al terminar de salir
+function setCharX(x, final = false) {
+  charX = Math.max(0, Math.min(STAGE_W - cv.width, x));
+  const px = Math.round(charX);
+  cv.style.transform = `translateX(${px}px)`;
+  if (SIDE) panel.style.transform = `translateX(${px + Math.round(panelExtra)}px)`; // el bocadillo va pegado a ella
+  if (final || !['walk', 'gohome', 'goaway'].includes(st.mode)) placeGrab();
+}
+// la zona de arrastre se coloca con left (Electron no tiene en cuenta los transform) y solo cuando está quieta
+function placeGrab() { if (grabEl) grabEl.style.left = Math.round(charX + cv.width / 2 - 12 * S) + 'px'; }
 function setupLayout(side) {
   SIDE = side;
   document.body.classList.toggle('side', side);
   if (side) {
     Object.assign(cv.style, { left: '0px', top: '0px', bottom: 'auto', transform: 'none' });
-    Object.assign(panel.style, { left: (cv.width - 26) + 'px', top: '4px', bottom: 'auto', right: 'auto', width: '280px', maxHeight: (cv.height - 8) + 'px' });
+    Object.assign(panel.style, { left: (cv.width - 26) + 'px', top: '4px', bottom: 'auto', right: 'auto', width: '220px', maxHeight: (cv.height - 8) + 'px' });
   }
 }
 let lastSize = '';
 let sizeQueued = false;
 const grow = { w: null, from: 0, to: 0, t0: 0, h: 0, raf: 0 };
 function sendSize(w, h) {
+  if (ui.fixedWindow) return;
   const key = Math.ceil(w) + 'x' + Math.ceil(h);
   if (key !== lastSize) { lastSize = key; api.resize && api.resize(Math.ceil(w), Math.ceil(h)); }
 }
@@ -938,6 +1018,25 @@ function animateWidth(to, h) {
   };
   grow.raf = requestAnimationFrame(step);
 }
+// el bocadillo queda fijo arriba (no salta al crecer el texto); solo la cola se ajusta para apuntar a su cabeza
+function placeTail() {
+  const ph = panel.offsetHeight, headY = 76, top = 4;
+  const v = Math.round(Math.max(8, Math.min(ph - 26, headY - top - 9))) + 'px';
+  if (panel.style.getPropertyValue('--tail') !== v) panel.style.setProperty('--tail', v);
+}
+function stroll(dir, dur) {
+  if (['idle', 'look', 'stroll', 'bored', 'hum', 'happy', 'wave'].includes(st.mode) && !st.thinking) {
+    st.facing = dir; setMode('stroll', { dir, until: dur });
+  }
+}
+// Wayland: el bocadillo se va descubriendo (o tapando) mientras ella camina
+function animateClose(apply) {
+  if (!SIDE || panel.classList.contains('hidden')) return apply();
+  if (stageWalk()) { setMode('goaway', { after: apply }); return; }
+  panel.classList.remove('opening'); panel.classList.add('closing');
+  stroll(-1, 1400);
+  setTimeout(() => { panel.classList.remove('closing'); apply(); }, 1400);
+}
 function requestSize() {
   if (sizeQueued) return;
   sizeQueued = true;
@@ -946,15 +1045,11 @@ function requestSize() {
     const shown = !panel.classList.contains('hidden');
     let w, h;
     if (SIDE) {
-      if (shown) {
-        // coloca el bocadillo a la altura de su cabeza y la cola apuntándole
-        const ph = panel.offsetHeight, headY = 76;
-        const top = Math.max(4, Math.min(cv.height - 4 - ph, headY - ph / 2));
-        panel.style.top = Math.round(top) + 'px';
-        panel.style.setProperty('--tail', Math.round(Math.max(8, Math.min(ph - 26, headY - top - 9))) + 'px');
-      }
+      if (shown) placeTail();
       w = shown ? panel.offsetLeft + panel.offsetWidth + 10 : cv.width;
       h = cv.height; // altura fija: así puede vivir pegada al borde inferior de la pantalla
+      sendSize(w, h); // en Wayland: un único cambio de tamaño (la animación va dentro de la ventana)
+      return;
     } else {
       w = shown ? 320 : cv.width;
       h = shown ? parseInt(panel.style.bottom, 10) + panel.offsetHeight + 24 : cv.height - 2 * S;
@@ -967,10 +1062,28 @@ if (window.ResizeObserver) new ResizeObserver(() => requestSize()).observe(panel
 // ---------- bocadillo y barra ----------
 function refreshPanel() {
   const show = !msg.classList.contains('hidden') || !bar.classList.contains('hidden');
+  const wasHidden = panel.classList.contains('hidden');
   panel.classList.toggle('hidden', !show);
+  if (show && wasHidden && stageWalk()) {
+    // ella camina hacia la izquierda y el bocadillo entra pegado a su lado
+    panelExtra = 0; placeTail(); setCharX(charX);
+    if (charX > 1) setMode('gohome', {});
+    requestSize();
+    return;
+  }
+  if (!show && !wasHidden && stageWalk() && charX < HOME_RIGHT() - 1 && !['goaway'].includes(st.mode)) setMode('goaway', {});
+  if (SIDE && show && wasHidden && !stageWalk()) {
+    panel.classList.remove('closing'); panel.classList.add('opening');
+    stroll(1, 900);
+    setTimeout(() => panel.classList.remove('opening'), 900);
+  }
   requestSize();
 }
 function setBar(v, persist = true) {
+  if (!v && SIDE && msg.classList.contains('hidden') && !bar.classList.contains('hidden')) {
+    ui.barVisible = false; if (persist) api.setUi({ barVisible: false });
+    return animateClose(() => { bar.classList.add('hidden'); refreshPanel(); });
+  }
   ui.barVisible = v;
   bar.classList.toggle('hidden', !v);
   refreshPanel();
@@ -1004,7 +1117,8 @@ function showThinking() {
   thinkTimer = setInterval(() => { n = (n + 1) % 3; textEl.textContent = '·'.repeat(n + 1); }, 350);
 }
 closeBtn.addEventListener('click', () => {
-  msg.classList.add('hidden'); refreshPanel();
+  if (bar.classList.contains('hidden')) animateClose(() => { msg.classList.add('hidden'); refreshPanel(); });
+  else { msg.classList.add('hidden'); refreshPanel(); }
   cancelAnimationFrame(typer); st.talking = false;
   api.setUi({ bubbleClosed: true });
   touch();
@@ -1064,7 +1178,7 @@ bar.addEventListener('submit', async (e) => {
   let r;
   try { r = await api.send(text); } catch (err) { r = { error: String(err && err.message || err) }; }
   st.thinking = false; ui.busy = false; input.disabled = false; sendBtn.disabled = false;
-  input.focus();
+  input.focus({ preventScroll: true });
   if (r.error) { stream.on = false; setMode('sad'); showText('Uy… ' + r.error, 'error'); input.value = text; }
   else {
     ui.lastReply = r.reply;
@@ -1155,7 +1269,7 @@ async function chooseProvider(id) {
   if (id === 'custom') {
     const info = await api.setProvider('custom');
     ui.provider = info; ui.ready = false;
-    showText(CUSTOM_HELP, '', false); input.placeholder = '/personalizado …'; input.focus();
+    showText(CUSTOM_HELP, '', false); input.placeholder = '/personalizado …'; input.focus({ preventScroll: true });
     return;
   }
   const info = await api.setProvider(id);
@@ -1170,7 +1284,7 @@ async function chooseProvider(id) {
   }
   ui.ready = true; input.placeholder = 'Pregúntame algo…';
   setMode('happy'); showText(`¡Listo! Ahora funciono con ${info.name}. ¿Qué quieres saber?`);
-  input.focus();
+  input.focus({ preventScroll: true });
   if (ui.suggestKeepAbove) { ui.suggestKeepAbove = false; setTimeout(offerKdeRule, 3500); }
 }
 function askForKey() {
@@ -1178,7 +1292,7 @@ function askForKey() {
   const p = ui.provider;
   showText(`Para usar ${p.name} necesito una clave.\n${p.keyHint}\nPégala aquí abajo y la guardo solo en tu ordenador.`);
   input.placeholder = 'Pega tu clave…';
-  setTimeout(() => input.focus(), 50);
+  setTimeout(() => input.focus({ preventScroll: true }), 50);
 }
 
 function themeNow(t) {
@@ -1203,24 +1317,27 @@ function offerKdeRule() {
 
 api.on('menu', async (action) => {
   touch();
-  if (action === 'toggle-bar') { setBar(!ui.barVisible); if (ui.barVisible) input.focus(); }
+  if (action === 'toggle-bar') { setBar(!ui.barVisible); if (ui.barVisible) input.focus({ preventScroll: true }); }
   else if (action === 'show-last') { const s = await api.getState(); showText(s.last || 'Todavía no hemos hablado de nada.', '', false); api.setUi({ bubbleClosed: false }); }
   else if (action === 'cleared') { ui.lastReply = ''; msg.classList.add('hidden'); refreshPanel(); setMode('stretch'); }
   else if (action === 'key-reset') { ui.ready = false; askForKey(); }
   else if (action.startsWith('provider:')) { chooseProvider(action.slice(9)); }
   else if (action.startsWith('model:')) { setMode('happy'); showText('Vale, ahora uso el modelo ' + action.slice(6) + '. La primera respuesta tardará un poquito mientras lo cargo.'); }
-  else if (action === 'focus-input') { setBar(true); input.focus(); setMode('wave'); }
+  else if (action === 'focus-input') { setBar(true); input.focus({ preventScroll: true }); setMode('wave'); }
   else if (action === 'help') { showText(HELP_TXT()); }
   else if (action === 'kde-rule') { offerKdeRule(); }
+  else if (action === 'corner-changed') { showText('Hecho. La próxima vez que me abras apareceré en esa esquina.'); }
+  else if (action === 'fixed-on') { ui.fixedWindow = true; }
+  else if (action === 'fixed-off') { ui.fixedWindow = false; setCharX(0); lastSize = ''; requestSize(); }
 });
 
 // ---------- arranque ----------
 (async function init() {
   if (api.getTheme) api.getTheme().then(themeNow).catch((e) => console.log('error pidiendo tema: ' + e.message));
   const s = await api.getState();
-  ui.ready = s.ready; ui.provider = s.provider; ui.canMove = s.canMove !== false; ui.birthday = s.birthday || null;
+  ui.ready = s.ready; ui.provider = s.provider; ui.canMove = s.canMove !== false; ui.birthday = s.birthday || null; ui.fixedWindow = !!s.fixedWindow;
   ui.suggestKeepAbove = !!s.suggestKeepAbove;
-  if (!ui.canMove) { setupLayout(true); setupWindowManagerDrag(); cv.style.cursor = 'pointer'; }
+  if (!ui.canMove) { setupLayout(true); setupWindowManagerDrag(); cv.style.cursor = 'pointer'; if (ui.fixedWindow) setCharX(HOME_RIGHT()); }
   setBar(s.barVisible !== false, false);
   if (!s.provider) askProvider(true);
   else if (!s.ready) askForKey();
@@ -1229,7 +1346,9 @@ api.on('menu', async (action) => {
     if (s.suggestKeepAbove) { ui.suggestKeepAbove = false; offerKdeRule(); }
     else if (s.last && !s.bubbleClosed) showText(s.last, '', false);
   }
-  setMode('wave');
+  // con la ventana fija, si arranca con el bocadillo abierto entra caminando con él
+  if (stageWalk() && !panel.classList.contains('hidden') && charX > 1) setMode('gohome', {});
+  else setMode('wave');
   requestSize();
   requestAnimationFrame(frame);
 })();
@@ -1248,7 +1367,7 @@ function mockApi() {
     kdeKeepAbove: async () => ({ ok: true, reloaded: true }), kdeRuleDeclined() {},
     checkOllama: async () => ({ running: false, model: 'gemma3:4b' }),
     getTheme: async () => (location.hash.startsWith('#tema=') ? JSON.parse(decodeURIComponent(location.hash.slice(6))) : null),
-    getState: async () => (location.hash === '#wayland' ? { canMove: false, suggestKeepAbove: true, ready: true, provider: { name: 'Ollama' }, barVisible: true }
+    getState: async () => (location.hash === '#wayland' ? { canMove: false, fixedWindow: true, suggestKeepAbove: true, ready: true, provider: { name: 'Ollama' }, barVisible: true }
       : fresh ? { ready: false, provider: null, barVisible: true }
       : { ready: true, provider: { name: 'Gemini' }, barVisible: true, last: 'Hola, soy Iya-chan. ¡Estoy en tu escritorio!', bubbleClosed: false }),
     warm() {}, resize(w, h) { document.title = 'size ' + w + 'x' + h; },

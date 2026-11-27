@@ -15,7 +15,7 @@ html, body {
   font-family: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
   user-select: none;
 }
-#stage { position: relative; width: 100%; height: 100%; }
+#stage { position: relative; width: 100%; height: 100%; overflow: hidden; }
 
 #pet {
   position: absolute; left: 50%; bottom: 0;
@@ -112,3 +112,13 @@ body.side #text { max-height: 132px; }
 
 .choices .group { grid-column: 1 / -1; font-size: 10.5px; font-weight: 700; opacity: .65; text-transform: uppercase; letter-spacing: .5px; margin-top: 3px; }
 .choices button.current { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+
+/* Wayland: el bocadillo se descubre/tapa de izquierda a derecha mientras ella camina */
+body.side #panel { animation: none; }
+body.side #panel.opening { animation: reveal .9s linear; }
+body.side #panel.closing { animation: conceal 1.4s linear forwards; }
+@keyframes reveal { from { clip-path: inset(-6px 100% -20px -20px); } to { clip-path: inset(-6px -10px -20px -20px); } }
+@keyframes conceal { from { clip-path: inset(-6px -10px -20px -20px); } to { clip-path: inset(-6px 100% -20px -20px); } }
+
+/* sin GPU: sin sombra ni capas extra en el bocadillo (pintar cuesta menos) */
+body.side #panel { box-shadow: none; }
